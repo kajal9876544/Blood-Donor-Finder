@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blood Donor Finder</title>
+<style>
+:root{--ink:#1f1a1c;--muted:#6b6165;--paper:#fcf8f7;--card:#fff;--line:#e8dedc;--blood:#b3122f;--on-blood:#fff;--ok:#1d7a4c;--warn:#a65b00}
+@media (prefers-color-scheme:dark){:root{--ink:#f3eceb;--muted:#a79ca0;--paper:#161213;--card:#1f1a1c;--line:#342c2f;--blood:#e24a64;--on-blood:#1a0a0e;--ok:#4fc48a;--warn:#e0a24a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif}
+.wrap{max-width:1040px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:clamp(1.8rem,4vw,2.6rem);line-height:1.1;margin:0 0 6px;letter-spacing:-.02em}
+.sub{color:var(--muted);margin:0 0 24px;max-width:60ch}
+.layout{display:grid;grid-template-columns:1fr 330px;gap:24px;align-items:start}
+@media(max-width:820px){.layout{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
+h2{font-size:1.1rem;margin:0 0 12px}
+.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}
+.chip{padding:12px 0;border:1.5px solid var(--line);background:transparent;color:var(--ink);border-radius:10px;font-family:inherit;font-weight:700;font-size:1.05rem;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--blood);border-color:var(--blood);color:var(--on-blood)}
+label{display:block;font-size:.9rem;font-weight:600;margin:10px 0 4px}
+input,select{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font:inherit}
+:focus-visible{outline:3px solid var(--blood);outline-offset:2px}
+.check{display:flex;gap:8px;align-items:center;font-weight:400;margin:12px 0 0}
+.check input{width:auto}
+.btn{background:var(--blood);color:var(--on-blood);border:0;border-radius:8px;padding:10px 16px;font-family:inherit;font-weight:600;font-size:.95rem;cursor:pointer;margin-top:14px;width:100%}
+.btn.small{width:auto;margin:0;padding:6px 12px;font-size:.85rem}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.count{color:var(--muted);margin:18px 0 10px;font-size:.95rem}
+.donor{display:grid;grid-template-columns:56px 1fr;gap:14px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--card);margin-bottom:10px}
+.badge{width:56px;height:56px;border-radius:50%;background:var(--blood);color:var(--on-blood);display:grid;place-items:center;font-weight:800;font-size:1.1rem}
+.donor h3{margin:0;font-size:1.05rem}
+.meta{color:var(--muted);font-size:.9rem}
+.status{font-weight:600;font-size:.85rem}
+.status.ok{color:var(--ok)}.status.wait{color:var(--warn)}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.actions a{text-decoration:none}
+.empty{padding:28px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:12px}
+.msg{min-height:1.3em;font-size:.9rem;margin-top:10px}
+.msg.err{color:var(--blood)}.msg.good{color:var(--ok)}
+.note{font-size:.82rem;color:var(--muted);margin-top:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Find a blood donor near you</h1>
+  <p class="sub">Pick the blood group you need and enter a city. Donors who gave blood in the last 90 days are shown as not yet eligible.</p>
+
+  <div class="layout">
+    <main>
+      <section class="panel" aria-labelledby="search-h">
+        <h2 id="search-h">Search donors</h2>
+        <div class="chips" id="chips" role="group" aria-label="Blood group needed"></div>
+        <label for="city">City</label>
+        <input id="city" type="search" placeholder="e.g. Prayagraj" autocomplete="off">
+        <label class="check"><input type="checkbox" id="compat" checked> Include compatible blood groups</label>
+        <p class="note" id="compatNote"></p>
+      </section>
+
+      <p class="count" id="count" aria-live="polite"></p>
+      <div id="results"></div>
+    </main>
+
+    <aside class="panel" aria-labelledby="reg-h">
+      <h2 id="reg-h">Become a donor</h2>
+      <form id="form" novalidate>
+        <label for="name">Full name</label>
+        <input id="name" required>
+        <label for="group">Blood group</label>
+        <select id="group" required><option value="">Select</option></select>
+        <label for="age">Age</label>
+        <input id="age" type="number" min="18" max="65">
+        <label for="phone">Mobile number</label>
+        <input id="phone" type="tel" inputmode="numeric" maxlength="10" placeholder="10 digits">
+        <label for="dcity">City</label>
+        <input id="dcity" required>
+        <label for="last">Last donated (optional)</label>
+        <input id="last" type="date">
+        <button class="btn" type="submit">Register as donor</button>
+        <p class="msg" id="msg" aria-live="polite"></p>
+      </form>
+    </aside>
+  </div>
+</div>
+
+<script>
+"use strict";
+const GROUPS = ["A+","A-","B+","B-","AB+","AB-","O+","O-"];
+// For each recipient group: which donor groups can give to them
+const CAN_RECEIVE_FROM = {
+  "A+":["A+","A-","O+","O-"], "A-":["A-","O-"],
+  "B+":["B+","B-","O+","O-"], "B-":["B-","O-"],
+  "AB+":GROUPS, "AB-":["A-","B-","AB-","O-"],
+  "O+":["O+","O-"], "O-":["O-"]
+};
+const GAP_DAYS = 90, KEY = "bdf.donors.v1";
+const $ = id => document.getElementById(id);
+let selected = "";
+
+// ---------- storage ----------
+const today = () => new Date().toISOString().slice(0,10);
+const daysAgo = n => { const d = new Date(); d.setDate(d.getDate()-n); return d.toISOString().slice(0,10); };
+const SEED = [
+  {id:1,name:"Aarav Mishra",group:"O+",age:24,phone:"9876500001",city:"Prayagraj",last:daysAgo(200)},
+  {id:2,name:"Neha Verma",group:"A+",age:27,phone:"9876500002",city:"Prayagraj",last:daysAgo(30)},
+  {id:3,name:"Rahul Singh",group:"B+",age:31,phone:"9876500003",city:"Lucknow",last:""},
+  {id:4,name:"Priya Yadav",group:"O-",age:22,phone:"9876500004",city:"Varanasi",last:daysAgo(120)},
+  {id:5,name:"Imran Khan",group:"AB+",age:35,phone:"9876500005",city:"Kanpur",last:daysAgo(95)},
+  {id:6,name:"Sana Ali",group:"A-",age:29,phone:"9876500006",city:"Prayagraj",last:daysAgo(400)}
+];
+function load(){
+  try { const raw = localStorage.getItem(KEY); return raw ? JSON.parse(raw) : SEED.slice(); }
+  catch { return SEED.slice(); }
+}
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(donors)); } catch {} }
+let donors = load();
+
+// ---------- helpers ----------
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function daysSince(date){ return date ? Math.floor((Date.now()-new Date(date))/86400000) : Infinity; }
+function eligibility(d){
+  const gone = daysSince(d.last);
+  return gone >= GAP_DAYS ? {ok:true, text:"Eligible to donate"} : {ok:false, text:`Eligible again in ${GAP_DAYS-gone} days`};
+}
+
+// ---------- search ----------
+function matches(d){
+  const city = $("city").value.trim().toLowerCase();
+  if (city && !d.city.toLowerCase().includes(city)) return false;
+  if (!selected) return true;
+  const allowed = $("compat").checked ? CAN_RECEIVE_FROM[selected] : [selected];
+  return allowed.includes(d.group);
+}
+function render(){
+  const list = donors.filter(matches).sort((a,b) => eligibility(b).ok - eligibility(a).ok);
+  $("count").textContent = `${list.length} donor${list.length===1?"":"s"} found`;
+  $("compatNote").textContent = selected && $("compat").checked
+    ? `${selected} can receive from: ${CAN_RECEIVE_FROM[selected].join(", ")}` : "";
+  $("results").innerHTML = list.length ? list.map(card).join("") :
+    `<div class="empty">No donors match. Try another city, include compatible groups, or register one.</div>`;
+}
+function card(d){
+  const e = eligibility(d);
+  return `<article class="donor">
+    <div class="badge" aria-label="Blood group ${esc(d.group)}">${esc(d.group)}</div>
+    <div>
+      <h3>${esc(d.name)}</h3>
+      <div class="meta">${esc(d.city)}, age ${esc(d.age)}</div>
+      <div class="status ${e.ok?"ok":"wait"}">${e.text}</div>
+      <div class="actions">
+        <a class="btn small" href="tel:${esc(d.phone)}">Call ${esc(d.phone)}</a>
+        <button class="btn small ghost" data-act="donated" data-id="${d.id}">Mark donated today</button>
+        <button class="btn small ghost" data-act="remove" data-id="${d.id}">Remove</button>
+      </div>
+    </div>
+  </article>`;
+}
+
+// ---------- events ----------
+GROUPS.forEach(g => {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "chip"; b.textContent = g; b.setAttribute("aria-pressed","false");
+  b.onclick = () => {
+    selected = selected === g ? "" : g;
+    document.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.textContent === selected)));
+    render();
+  };
+  $("chips").appendChild(b);
+  $("group").add(new Option(g, g));
+});
+
+function debounce(fn, ms){ let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+$("city").addEventListener("input", debounce(render, 200));
+$("compat").addEventListener("change", render);
+
+$("results").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-act]"); if (!btn) return;
+  const id = Number(btn.dataset.id);
+  if (btn.dataset.act === "remove") donors = donors.filter(d => d.id !== id);
+  if (btn.dataset.act === "donated") donors = donors.map(d => d.id === id ? {...d, last: today()} : d);
+  save(); render();
+});
+
+function say(text, good){ const m = $("msg"); m.textContent = text; m.className = "msg " + (good ? "good" : "err"); }
+$("form").addEventListener("submit", e => {
+  e.preventDefault();
+  const name = $("name").value.trim(), group = $("group").value, age = Number($("age").value);
+  const phone = $("phone").value.trim(), city = $("dcity").value.trim(), last = $("last").value;
+  if (name.length < 2) return say("Enter your full name.");
+  if (!group) return say("Select your blood group.");
+  if (!(age >= 18 && age <= 65)) return say("Donors must be between 18 and 65 years old.");
+  if (!/^[6-9]\d{9}$/.test(phone)) return say("Enter a valid 10-digit mobile number starting with 6-9.");
+  if (!city) return say("Enter your city.");
+  if (last && last > today()) return say("Last donation date can't be in the future.");
+  if (donors.some(d => d.phone === phone)) return say("This mobile number is already registered.");
+  donors.push({id: Date.now(), name, group, age, phone, city, last});
+  save(); render(); e.target.reset(); say("You're registered. Thank you!", true);
+});
+
+render();
+</script>
+</body>
+</html>
